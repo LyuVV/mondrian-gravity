@@ -1,4 +1,4 @@
-# [Mondrian Gravity](https://github.com/LyuVV/mondrian-gravity/index.html)
+# [Mondrian Gravity](https://lyuvv.github.io/mondrian-gravity/index.html)
 
 -----------------------------------------
 |⏹ | 𝄜  |
