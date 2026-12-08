@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mondrian Gravity — color particles attract, collide and transmute on a black grid.">
+  <title>Mondrian Gravity</title>
+  <link rel="icon" type="image" href="assets/favicon.png">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      background: #f7f3ea; color: #1a1a1a;
+      font-family: "Helvetica Neue", Arial, sans-serif; overflow: hidden;
+    }
+    #app { display: grid; grid-template-columns: 1fr 0px; height: 100vh; position: relative; }
+
+    #stage {
+      position: relative;
+      background:
+        linear-gradient(0deg, #000 1px, transparent 1px) 0 0 / 80px 80px,
+        linear-gradient(90deg, #000 1px, transparent 1px) 0 0 / 80px 80px;
+      background-color: #fff;
+    }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    #rail {
+      position: absolute; right: 0; top: 0; bottom: 0; width: 260px;
+      background: #1a1a1a; color: #e8e4da; padding: 18px;
+      display: flex; flex-direction: column; gap: 14px;
+      border-left: 4px solid #000;
+      transform: translateX(0);
+      transition: transform .28s cubic-bezier(.4,0,.2,1); z-index: 5;
+    }
+    #rail.collapsed { transform: translateX(100%); }
+
+    .tab {
+      position: absolute; z-index: 6; user-select: none;
+      background: #1a1a1a;
+      border: 2px solid #000; border-radius: 6px;
+      color: #e8e4da; font-size: 22px; line-height: 40px; text-align: center;
+      cursor: pointer; transition: background .12s ease;
+    }
+    .tab:hover { background: #2c2c2c; }
+    #tab { left: -44px; top: 18px; border-radius: 6px 0 0 6px; border-right: none; padding: 10px; }
+
+    #up {
+      left: 50%; top: 14px;
+      transform: translateX(-50%);
+      border-radius: 6px;
+      padding: 10px;
+    }
+
+    .ctl { display: flex; flex-direction: column; gap: 6px; }
+    input[type=range] { width: 100%; accent-color: #e3341f; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .row span { font-size: 13px; letter-spacing: .06em; }
+
+    .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: #fff; color: #1a1a1a; border: 2px solid #000;
+      padding: 8px 12px; font-size: 16px; cursor: pointer; font-weight: 600;
+      transition: transform .06s ease; line-height: 1;
+    }
+    button:hover { transform: translateY(-1px); }
+    button.primary { background: #e3341f; color: #fff; }
+
+    .colors { display: flex; gap: 8px; }
+    .dot {
+      width: 44px; height: 44px; border-radius: 50%; border: 2px solid #000;
+      cursor: pointer; padding: 0; font-size: 0; line-height: 0;
+      transition: transform .06s ease;
+    }
+    .dot:hover { transform: scale(1.12); }
+    .dot.r { background: #e3341f; }
+    .dot.b { background: #1f4fe3; }
+    .dot.y { background: #e3b41f; }
+
+    button:focus-visible, .footer:focus-visible {
+      outline: 2px solid #e3341f;
+      outline-offset: 2px;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <main id="stage"><canvas id="cv"></canvas></main>
+  <aside id="rail">
+    <div class="ctl"><input type="range" id="g" min="0" max="60" step="1" value="24" title="Attraction" aria-label="Attraction"></div>
+    <div class="ctl"><input type="range" id="dt" min="0.01" max="0.08" step="0.01" value="0.03" title="Time step" aria-label="Time step"></div>
+    <div class="btns">
+      <button id="pause" class="primary" title="Pause or resume" aria-label="Pause or resume">⏸</button>
+      <button id="clear" title="Clear the field" aria-label="Clear the field">🗑</button>
+      <button id="add" title="Add particles" aria-label="Add particles">✚</button>
+    </div>
+    <div class="colors">
+      <button class="dot r" id="red" title="Red particle" aria-label="Red particle"></button>
+      <button class="dot b" id="blue" title="Blue particle" aria-label="Blue particle"></button>
+      <button class="dot y" id="yellow" title="Yellow particle" aria-label="Yellow particle"></button>
+    </div>
+    <div class="tab" id="tab" title="Toggle the panel" aria-label="Toggle the panel">◀</div>
+  </aside>
+  <button class="tab" id="up" title="Back to the gallery" aria-label="Back to the gallery">▲</button>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const gEl = document.getElementById('g'), dtEl = document.getElementById('dt');
+const pauseBtn = document.getElementById('pause'), clearBtn = document.getElementById('clear'), addBtn = document.getElementById('add');
+const redBtn = document.getElementById('red'), blueBtn = document.getElementById('blue'), yellowBtn = document.getElementById('yellow');
+const upBtn = document.getElementById('up');
+const rail = document.getElementById('rail'), tab = document.getElementById('tab');
+
+let W = 0, H = 0;
+let DPR = Math.min(window.devicePixelRatio || 1, 2);
+function resize() {
+  const r = cv.getBoundingClientRect();
+  W = r.width; H = r.height;
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', resize); resize();
+
+const COLORS = [['#e3341f','#7a1d0f'], ['#1f4fe3','#122f7a'], ['#e3b41f','#7a5d0f']];
+const bodies = [], flashes = [];
+let paused = false, trailAlpha = 0.15;
+
+function addBody(x, y, c) {
+  const vx = (Math.random() - 0.5) * 1.2, vy = (Math.random() - 0.5) * 1.2;
+  bodies.push({ x, y, vx, vy, c: c ?? 0, m: 22 + Math.random() * 34, r: 0, cool: 0 });
+}
+function spawnMixed(n) {
+  for (let i = 0; i < n; i++) addBody(Math.random() * W, Math.random() * H, Math.floor(Math.random() * 3));
+}
+function spawn(n, c) { for (let i = 0; i < n; i++) addBody(Math.random() * W, Math.random() * H, c); }
+
+function applyGravity(dt) {
+  const G = parseFloat(gEl.value);
+  for (let i = 0; i < bodies.length; i++) {
+    const a = bodies[i];
+    for (let j = i + 1; j < bodies.length; j++) {
+      const b = bodies[j];
+      let dx = b.x - a.x, dy = b.y - a.y;
+      const d2 = dx * dx + dy * dy + 400;
+      if (d2 > 1e6) continue;
+      const f = G * dt / d2, inv = 1 / Math.sqrt(d2);
+      dx *= inv; dy *= inv;
+      a.vx += dx * f * b.m; a.vy += dy * f * b.m;
+      b.vx -= dx * f * a.m; b.vy -= dy * f * a.m;
+    }
+  }
+}
+
+function react(a, b) {
+  const c = 3 - a.c - b.c;
+  a.c = c; b.c = c;
+  a.cool = 18; b.cool = 18;
+  flashes.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, c, life: 1 });
+}
+
+function resolveCollisions() {
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < bodies.length; i++) {
+      const a = bodies[i];
+      for (let j = i + 1; j < bodies.length; j++) {
+        const b = bodies[j];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.sqrt(dx * dx + dy * dy) || 0.001;
+        const minD = a.r + b.r;
+        if (d >= minD) continue;
+        const nx = dx / d, ny = dy / d;
+        const overlap = minD - d;
+        const wa = b.m / (a.m + b.m), wb = a.m / (a.m + b.m);
+        a.x -= nx * overlap * wb; a.y -= ny * overlap * wb;
+        b.x += nx * overlap * wa; b.y += ny * overlap * wa;
+        const vna = a.vx * nx + a.vy * ny;
+        const vnb = b.vx * nx + b.vy * ny;
+        if (vna - vnb > 0) continue;
+        const ma = a.m, mb = b.m;
+        const newA = (vna * (ma - mb) + 2 * mb * vnb) / (ma + mb);
+        const newB = (vnb * (mb - ma) + 2 * ma * vna) / (ma + mb);
+        a.vx += nx * (newA - vna); a.vy += ny * (newA - vna);
+        b.vx += nx * (newB - vnb); b.vy += ny * (newB - vnb);
+        if (a.c !== b.c && a.cool === 0 && b.cool === 0) react(a, b);
+      }
+    }
+  }
+}
+
+function step(dt) {
+  applyGravity(dt);
+  resolveCollisions();
+  for (const p of bodies) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.x < p.r) { p.x = p.r; p.vx *= -0.7; }
+    if (p.x > W - p.r) { p.x = W - p.r; p.vx *= -0.7; }
+    if (p.y < p.r) { p.y = p.r; p.vy *= -0.7; }
+    if (p.y > H - p.r) { p.y = H - p.r; p.vy *= -0.7; }
+    if (p.cool > 0) p.cool--;
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    flashes[i].life -= 0.035;
+    if (flashes[i].life <= 0) flashes.splice(i, 1);
+  }
+}
+
+function draw() {
+  ctx.fillStyle = `rgba(247,244,234,${trailAlpha})`;
+  ctx.fillRect(0, 0, W, H);
+  ctx.beginPath();
+  for (let x = 0; x <= W; x += 80) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H); }
+  for (let y = 0; y <= H; y += 80) { ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); }
+  ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.stroke();
+  for (const p of bodies) {
+    const [fill, shade] = COLORS[p.c];
+    p.r = Math.max(4, Math.sqrt(p.m) * 1.4);
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#000'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(p.x - 1, p.y - 1, 1.6, 0, Math.PI * 2);
+    ctx.fillStyle = shade; ctx.fill();
+  }
+  for (const f of flashes) {
+    ctx.globalAlpha = f.life;
+    ctx.beginPath(); ctx.arc(f.x, f.y, 4 + (1 - f.life) * 36, 0, Math.PI * 2);
+    ctx.lineWidth = 2; ctx.strokeStyle = COLORS[f.c][0]; ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function loop() {
+  if (!paused) step(parseFloat(dtEl.value));
+  draw();
+  requestAnimationFrame(loop);
+}
+
+pauseBtn.addEventListener('click', () => {
+  paused = !paused;
+  pauseBtn.textContent = paused ? '▶' : '⏸';
+});
+clearBtn.addEventListener('click', () => { bodies.length = 0; flashes.length = 0; });
+addBtn.addEventListener('click', () => spawnMixed(6));
+
+redBtn.addEventListener('click', () => spawn(6, 0));
+blueBtn.addEventListener('click', () => spawn(6, 1));
+yellowBtn.addEventListener('click', () => spawn(6, 2));
+
+upBtn.addEventListener('click', () => { window.location.href = 'index.html'; });
+
+let open = true;
+function setOpen(o) {
+  open = o;
+  rail.classList.toggle('collapsed', !open);
+  tab.textContent = open ? '◀' : '▶';
+}
+tab.addEventListener('click', () => setOpen(!open));
+
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect();
+  addBody(
+    Math.max(0, Math.min(W, e.clientX - r.left)),
+    Math.max(0, Math.min(H, e.clientY - r.top)),
+    Math.floor(Math.random() * 3)
+  );
+});
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'r') spawn(1, 0);
+  if (k === 'b') spawn(1, 1);
+  if (k === 'y') spawn(1, 2);
+  if (k === ' ') { paused = !paused; pauseBtn.textContent = paused ? '▶' : '⏸'; }
+  if (k === 'h') setOpen(!open);
+  if (k === 'arrowup') window.location.href = 'index.html';
+});
+
+spawnMixed(9);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
